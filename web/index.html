@@ -1,2 +1,138 @@
-<!doctype html><meta charset="utf-8"><title>Kaleidoscope Protocol</title>
-<p>Demo coming in slice C.</p>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaleidoscope Protocol — symmetry as compression and repair</title>
+<meta name="description" content="In-browser simulation: a small wedge of shards, multiplied by mirrors into a full pattern. Symmetry compresses, and disagreement between copies locates and repairs corruption.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2314181d'/%3E%3Cpath d='M16 16 L16 2 A14 14 0 0 1 28 23 Z' fill='%23e8b34b'/%3E%3Cpath d='M16 16 L28 23 A14 14 0 0 1 4 23 Z' fill='%232f7f7a'/%3E%3Cpath d='M16 16 L4 23 A14 14 0 0 1 16 2 Z' fill='%23c2503e'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --ink:#14181d; --panel:#1d232b; --panel2:#232b35; --line:#39434f;
+    --text:#f2ead9; --muted:#b8b2a4; --accent:#e8b34b; --teal:#4fb3a9;
+    --bad:#ff7a5c; --good:#8fd18a; --focus:#ffd97a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--ink); color:var(--text);
+    font-family:ui-sans-system,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.5; min-height:100vh;
+  }
+  header{max-width:1120px;margin:0 auto;padding:28px 20px 4px}
+  .kicker{letter-spacing:.14em;text-transform:uppercase;font-size:12px;color:var(--accent);margin:0 0 6px}
+  h1{font-family:Georgia,"Times New Roman",serif;font-weight:600;font-size:clamp(28px,4.5vw,44px);line-height:1.1;margin:0 0 8px}
+  .lede{color:var(--muted);max-width:68ch;margin:0 0 6px}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted);margin-top:6px}
+  main{max-width:1120px;margin:0 auto;padding:18px 20px 40px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(280px,.85fr);gap:20px;align-items:start}
+  @media (max-width:820px){main{grid-template-columns:1fr}}
+  .stage{position:relative;background:radial-gradient(circle at 50% 42%,#232b35 0,#14181d 72%);border:1px solid var(--line);border-radius:14px;padding:14px}
+  canvas{display:block;width:100%;height:auto;aspect-ratio:1/1;border-radius:10px;background:#101317;outline:none}
+  canvas:focus-visible{box-shadow:0 0 0 3px var(--focus)}
+  #loading{position:absolute;inset:14px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:#101317;border-radius:10px;color:var(--muted);z-index:2;text-align:center;padding:20px}
+  #loading[hidden]{display:none}
+  .spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.spinner{animation:none}}
+  .stage-note{color:var(--muted);font-size:13px;margin:10px 2px 0}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .panel h2{font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:0 0 12px}
+  .control{margin:0 0 16px}
+  .control label{display:flex;justify-content:space-between;gap:12px;font-weight:600;font-size:14px;margin-bottom:6px}
+  .control output{color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .control p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+  .buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 6px}
+  button{
+    appearance:none;border:1px solid var(--line);background:var(--panel2);color:var(--text);
+    border-radius:10px;padding:11px 12px;font:inherit;font-weight:650;cursor:pointer;
+  }
+  button:hover{border-color:var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#1b1608}
+  button.danger{border-color:#7a3b2e;color:#ffb59f}
+  button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+  .counters{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
+  .counters p{margin:0 0 10px}
+  .counters strong{color:var(--accent)}
+  #status{border-left:3px solid var(--teal);padding:8px 12px;background:#18201f;border-radius:0 8px 8px 0;margin-top:14px;min-height:3em}
+  #status.bad{border-left-color:var(--bad);background:#261a17}
+  #status.good{border-left-color:var(--good);background:#18231a}
+  .keys{color:var(--muted);font-size:13px}
+  kbd{background:#0f1216;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;font-family:inherit}
+  footer{max-width:1120px;margin:0 auto;padding:0 20px 36px;color:var(--muted);font-size:13px}
+  a{color:var(--accent)}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<header>
+  <p class="kicker">Kaleidoscope Protocol</p>
+  <h1>Store the wedge. Mirror the rest.</h1>
+  <p class="lede">A small wedge of coloured shards is multiplied by mirrors into a full turning pattern.
+  That symmetry is compression — keep only the wedge, regenerate everything — and it is also error
+  detection: every copy of a shard must agree, so a copy that disagrees stands out, and the majority repairs it.</p>
+  <span class="badge">In-browser simulation — no data leaves this page, nothing is fetched</span>
+</header>
+
+<main>
+  <section class="stage" aria-label="Kaleidoscope canvas">
+    <div id="loading" role="status">
+      <div class="spinner" aria-hidden="true"></div>
+      <p>Loading simulation… cutting the shards and polishing the mirrors.</p>
+    </div>
+    <canvas id="scope" width="720" height="720" tabindex="0" role="img"
+      aria-label="Animated kaleidoscope: coloured shards in one wedge, mirrored into every sector, slowly turning. Use the controls beside it to change mirrors, shards and speed, or to corrupt and repair copies."></canvas>
+    <p class="stage-note" id="stage-note">The pale outline marks the one stored wedge. Every other sector is a mirrored copy, regenerated — not stored.</p>
+  </section>
+
+  <section class="panel" aria-label="Controls and counters">
+    <h2>Controls</h2>
+
+    <div class="control">
+      <label for="mirrors">Mirror sectors <output id="mirrors-out" for="mirrors"></output></label>
+      <input id="mirrors" type="range" min="4" max="16" step="2" value="12">
+      <p>More mirrors, more copies of every shard — and more votes when repairing.</p>
+    </div>
+
+    <div class="control">
+      <label for="shards">Shards in the wedge <output id="shards-out" for="shards"></output></label>
+      <input id="shards" type="range" min="8" max="90" step="1" value="42">
+      <p>Only these are stored. The full pattern is wedge × mirrors.</p>
+    </div>
+
+    <div class="control">
+      <label for="speed">Turn speed <output id="speed-out" for="speed"></output></label>
+      <input id="speed" type="range" min="0" max="100" step="1" value="35">
+      <p id="speed-note">How fast the barrel turns.</p>
+    </div>
+
+    <div class="buttons">
+      <button id="corrupt" class="danger" type="button">Corrupt some copies</button>
+      <button id="repair" class="primary" type="button" disabled>Repair by majority</button>
+      <button id="pause" type="button" aria-pressed="false">Pause turning</button>
+      <button id="reseed" type="button">New wedge</button>
+    </div>
+    <p class="keys">Keyboard: every control is reachable with <kbd>Tab</kbd>. With the kaleidoscope focused,
+      <kbd>C</kbd> corrupts, <kbd>R</kbd> repairs, <kbd>Space</kbd> pauses or resumes.</p>
+
+    <div class="counters" aria-label="Counters in words">
+      <h2>What you are storing</h2>
+      <p id="counter-cells"></p>
+      <p id="counter-storage"></p>
+      <p id="counter-repair"></p>
+    </div>
+
+    <p id="status" role="status" aria-live="polite">Warming up the mirrors…</p>
+  </section>
+</main>
+
+<footer>
+  <p>Honest limit: mirrors add no information. This only compresses patterns that really are symmetric —
+  asymmetric content would have to be stored in full, wedge and all. A research toy, not a codec.
+  Source and spec live in the <a href="https://github.com/GeltraxGT/kaleidoscope-protocol">Kaleidoscope Protocol repository</a>.</p>
+</footer>
+
+<script src="kaleidoscope.js"></script>
+</body>
+</html>
