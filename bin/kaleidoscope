@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Kaleidoscope Protocol CLI: demo | bench | sim.
+
+Exit codes (SPEC.md section 8):
+  0  success (including --help)
+  2  usage error, or refusal because kaleidoscope.core is absent
+     (never fabricates numbers, never writes a results file)
+  1  runtime failure after the core was found
+"""
+import argparse
+import json
+import os
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_OUT = os.path.join(REPO_ROOT, "bench", "results.json")
+DEFAULT_SCENARIOS = [
+    "small_input",
+    "many_mirrors",
+    "corruption",
+    "heavy_corruption",
+    "drift",
+]
+
+
+def load_run_benchmark():
+    """Return run_benchmark, or None if the core is absent."""
+    if REPO_ROOT not in sys.path:
+        sys.path.insert(0, REPO_ROOT)
+    try:
+        from kaleidoscope.core import run_benchmark
+    except ImportError:
+        return None
+    return run_benchmark
+
+
+def refuse():
+    print(
+        "error: kaleidoscope.core is absent (slice A core not present); "
+        "refusing to fabricate results. "
+        "Run this again once kaleidoscope/core.py has landed.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def call_benchmark(run_benchmark, seeds, scenarios):
+    """Call run_benchmark(seeds, scenarios) per CONTRACT.md."""
+    try:
+        return run_benchmark(seeds, scenarios)
+    except TypeError:
+        return run_benchmark(seeds=seeds, scenarios=scenarios)
+
+
+def run_core(seeds, scenarios):
+    """Run the benchmark, or return (None, exit_code) on refusal/failure."""
+    run_benchmark = load_run_benchmark()
+    if run_benchmark is None:
+        return None, refuse()
+    try:
+        results = call_benchmark(run_benchmark, seeds, scenarios)
+    except Exception as exc:
+        print(f"error: run_benchmark failed: {exc!r}", file=sys.stderr)
+        return None, 1
+    if not isinstance(results, dict):
+        print(f"error: run_benchmark returned {type(results).__name__}, "
+              "expected dict", file=sys.stderr)
+        return None, 1
+    return results, 0
+
+
+def parse_scenarios(text):
+    return [s.strip() for s in text.split(",") if s.strip()]
+
+
+def cmd_demo(args):
+    """Small end-to-end run, printed in words (no files written)."""
+    results, code = run_core([args.seed], ["corruption"])
+    if results is None:
+        return code
+    print("Kaleidoscope demo: one seeded wedge, mirrored into a full "
+          "pattern, corrupted, then checked by symmetry.")
+    print("Symmetric copies must agree; disagreement locates corruption "
+          "and a majority vote across copies can repair it.")
+    print("Mirrors add no information: diversity is capped by the "
+          "wedge, and asymmetric content does not compress (SPEC.md "
+          "section 9).")
+    print(json.dumps(results, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_sim(args):
+    """Simulation aggregate printed to stdout (no files written)."""
+    scenarios = parse_scenarios(args.scenarios)
+    if not scenarios:
+        print("error: --scenarios must name at least one scenario",
+              file=sys.stderr)
+        return 2
+    results, code = run_core(list(range(args.seeds)), scenarios)
+    if results is None:
+        return code
+    print(json.dumps(results, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_bench(args):
+    """Run the benchmark and write bench/results.json (or --out)."""
+    scenarios = parse_scenarios(args.scenarios)
+    if not scenarios:
+        print("error: --scenarios must name at least one scenario",
+              file=sys.stderr)
+        return 2
+    results, code = run_core(list(range(args.seeds)), scenarios)
+    if results is None:
+        return code
+    try:
+        out_dir = os.path.dirname(os.path.abspath(args.out))
+        os.makedirs(out_dir, exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(results, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+    except OSError as exc:
+        print(f"error: could not write {args.out}: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {args.out} ({args.seeds} seeds, "
+          f"scenarios: {', '.join(scenarios)})")
+    return 0
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="kaleidoscope",
+        description="Kaleidoscope Protocol: symmetry as compression "
+                    "and error detection (research toy, see SPEC.md).",
+    )
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    p_demo = sub.add_parser(
+        "demo", help="small end-to-end run printed in words")
+    p_demo.add_argument("--seed", type=int, default=0,
+                        help="seed for the demo wedge (default: 0)")
+    p_demo.set_defaults(func=cmd_demo)
+
+    p_bench = sub.add_parser(
+        "bench", help="run the benchmark and write bench/results.json")
+    p_bench.add_argument("--seeds", type=int, default=20,
+                         help="number of seeds, starting at 0 (default: 20)")
+    p_bench.add_argument("--scenarios",
+                         default=",".join(DEFAULT_SCENARIOS),
+                         help="comma-separated scenario names")
+    p_bench.add_argument("--out", default=DEFAULT_OUT,
+                         help="output path (default: bench/results.json)")
+    p_bench.set_defaults(func=cmd_bench)
+
+    p_sim = sub.add_parser(
+        "sim", help="run a simulation aggregate and print it (no files)")
+    p_sim.add_argument("--seeds", type=int, default=20,
+                       help="number of seeds, starting at 0 (default: 20)")
+    p_sim.add_argument("--scenarios", default=",".join(DEFAULT_SCENARIOS),
+                       help="comma-separated scenario names")
+    p_sim.set_defaults(func=cmd_sim)
+
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_usage(sys.stderr)
+        print("error: a subcommand is required: demo, bench, or sim",
+              file=sys.stderr)
+        return 2
+    if getattr(args, "seeds", 1) < 1:
+        print("error: --seeds must be >= 1", file=sys.stderr)
+        return 2
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
